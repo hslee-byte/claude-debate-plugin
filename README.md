@@ -28,17 +28,24 @@ claude plugin add Ark-Point/claude-debate-plugin
 ## Usage
 
 ```bash
-/debate                              # Interactive topic selection
+/debate                              # Interactive topic selection (Lite mode)
 /debate Should startups prioritize growth over profit?
-/debate AI 에이전트가 인간 전문가를 대체할 수 있는가
+/debate --full AI 에이전트가 인간 전문가를 대체할 수 있는가
 ```
+
+### Two Modes
+
+| Mode | Command | Speed | Tokens | How |
+|---|---|---|---|---|
+| **Lite** (default) | `/debate topic` | Fast | ~70% less | Main session role-plays both experts |
+| **Full** | `/debate --full topic` | Slower | Full | Separate Agent subprocess per turn |
 
 ### Features
 
 - **Background context injection** — Paste documents, research, or data to ground the debate in your specific situation
 - **Adjustable rounds** — 2 (quick), 3 (default), or 4 (deep dive)
 - **Perspective control** — Auto-generated contrasting viewpoints, modifiable before start
-- **Overtime & side-switch** — Continue on contentious points or swap expert positions
+- **Overtime** — Continue on contentious points
 - **Export** — Save full debate transcript as markdown
 - **Multi-language** — Responds in whatever language you use
 

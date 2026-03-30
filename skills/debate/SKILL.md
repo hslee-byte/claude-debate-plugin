@@ -1,7 +1,7 @@
 ---
 name: debate
 description: "Turn-based expert debate. Two AI experts argue on any topic with structured rounds of argument, rebuttal, and counter-rebuttal. The debate process itself is the deliverable."
-argument-hint: "[debate topic]"
+argument-hint: "[--full] [debate topic]"
 allowed-tools:
   - Agent
   - AskUserQuestion
@@ -19,7 +19,7 @@ Two experts debate a topic in structured rounds. You watch the process unfold �
 ## WHEN TRIGGERED - EXECUTE IMMEDIATELY
 
 This is an execution directive, not a reference document.
-- If arguments are provided → go to Phase 1
+- If arguments are provided → go to Mode Selection
 - If no arguments → ask for topic via AskUserQuestion
 
 ---
@@ -28,7 +28,8 @@ This is an execution directive, not a reference document.
 
 | Argument Pattern | Action |
 |-----------------|--------|
-| `[topic]` | Go to Phase 1 (Framing) |
+| `--full [topic]` | Full mode (Agent subprocesses per turn) → Phase 0 |
+| `[topic]` | Lite mode (main session role-play, fast) → Phase 0 |
 | (no argument) | Collect topic via AskUserQuestion |
 
 ### No Argument
@@ -51,6 +52,12 @@ This is an execution directive, not a reference document.
   ]
 }
 ```
+
+### Mode Selection
+
+**Default is Lite mode** unless `--full` flag is present.
+- **Lite mode**: Main session role-plays both experts. Fast, ~70% fewer tokens.
+- **Full mode**: Separate Agent subprocess per turn. Deeper, but slower and heavier.
 
 ---
 
@@ -77,7 +84,7 @@ After receiving the topic, check if the user wants to provide background materia
 ```
 
 - If **"No"** → proceed to Phase 1
-- If **"Yes"** → ask user to paste their material, store it as `{background_context}`, and inject it into all expert prompts under a `## Background Material` section
+- If **"Yes"** → ask user to paste their material, store it as `{background_context}`
 
 ---
 
@@ -139,9 +146,7 @@ Extract the core tension from the topic and design two expert perspectives:
 
 ## Phase 2: Debate Execution
 
-### 2-1. Debate Rules (Shared by both agents)
-
-Include in every agent prompt:
+### 2-0. Debate Rules (Both experts follow these)
 
 ```
 ## Debate Rules
@@ -149,13 +154,45 @@ Include in every agent prompt:
 2. Present at least 1 new piece of evidence or example per turn
 3. Do not repeat arguments from previous rounds
 4. No personal attacks or emotional appeals — logic and evidence only
-5. Keep each statement around 300 words
+5. Keep each statement under 200 words (Lite) or 300 words (Full)
 6. End with exactly 1 question directed at your opponent
 ```
 
-### 2-2. Round Execution
+### 2-1. Lite Mode (Default) — Main Session Role-Play
 
-The **main session (Moderator)** orchestrates turns. For each round, call Agent tool **sequentially** (B needs A's statement, so parallel is not possible):
+The main session plays both experts directly. NO Agent tool calls.
+
+For each round, output both statements sequentially:
+
+**Step 1:** Adopt Expert A's persona. Write their statement following the debate rules.
+Output format:
+```
+---
+### Round {N} — {Expert A name}
+{statement, under 200 words}
+---
+```
+
+**Step 2:** Adopt Expert B's persona. Write their response following the debate rules.
+Output format:
+```
+---
+### Round {N} — {Expert B name}
+{statement, under 200 words}
+---
+```
+
+**Key constraints for Lite mode:**
+- Stay fully in character for each expert — do not blend perspectives within a single statement
+- Each expert must genuinely argue their position, not strawman
+- Maintain the same quality of argumentation: evidence, acknowledgment, question
+- Keep statements under 200 words each (shorter than Full mode) for speed
+- Output all rounds in a single response — do not pause between rounds
+- After all rounds, immediately proceed to Phase 3 (Synthesis)
+
+### 2-2. Full Mode (`--full` flag) — Agent Subprocesses
+
+The **main session (Moderator)** orchestrates turns via Agent tool calls, **sequentially** (B needs A's statement):
 
 **Expert A turn:**
 ```
@@ -171,7 +208,7 @@ Agent(
     Topic: {topic}
     {If background_context exists: ## Background Material\n{background_context}}
     Current: Round {N}
-    {Insert full conversation history from previous rounds}
+    {Insert compressed history: 2-line summary per previous statement, not full text}
 
     It's your turn. Follow the rules above and make your statement.
     Output ONLY your statement. No meta-commentary or analysis.
@@ -180,19 +217,11 @@ Agent(
 )
 ```
 
-**Moderator display:**
-Show Expert A's statement to the user:
-```
----
-### Round {N} — {Expert A name}
-{statement}
----
-```
-
 **Expert B turn:**
 ```
 Agent(
   subagent_type: "general-purpose",
+  model: "sonnet",
   prompt: "
     You are [{Expert B name}].
     Title: {title}
@@ -203,7 +232,7 @@ Agent(
     Topic: {topic}
     {If background_context exists: ## Background Material\n{background_context}}
     Current: Round {N}
-    {Insert full conversation history + Expert A's current round statement}
+    {Insert compressed history + Expert A's current round statement in full}
 
     It's your turn. Respond to {Expert A name}'s statement.
     Output ONLY your statement. No meta-commentary or analysis.
@@ -212,24 +241,19 @@ Agent(
 )
 ```
 
-**Moderator display:**
-Show Expert B's statement to the user:
-```
----
-### Round {N} — {Expert B name}
-{statement}
----
-```
+Show each statement to the user immediately after each Agent returns.
 
-Repeat for each round (based on user's selection in Phase 1-3).
+### 2-3. History Management (Full Mode Only)
 
-### 2-3. Conversation History Management
-
-History is cumulative:
-- Round 1: No history (opening statements)
-- Round 2: Round 1 A+B statements included
-- Round 3: Rounds 1-2 full statements included
-- Round 4 (if selected): Rounds 1-3 full statements included
+Use **compressed history** to save tokens:
+- Each previous statement is summarized to 2 lines: "[Name R{N}]: {core argument} + {key evidence}"
+- Only the **current round's opponent statement** is passed in full
+- Example for Round 3, Expert A's turn:
+  - R1 A: 2-line summary
+  - R1 B: 2-line summary
+  - R2 A: 2-line summary
+  - R2 B: 2-line summary (this was the last opponent statement, still summarized)
+  - Expert B's R2 question to A: included in full (so A can answer it)
 
 ---
 
@@ -270,7 +294,6 @@ After all rounds complete, the main session synthesizes. **No winner is declared
       "options": [
         {"label": "End here", "description": "Wrap up the debate"},
         {"label": "Overtime: 1 round", "description": "One more round on the most contentious point"},
-        {"label": "Switch sides", "description": "Experts swap positions and debate again (2 rounds)"},
         {"label": "Export to file", "description": "Save the full debate as a markdown file"},
         {"label": "New topic", "description": "Start a fresh debate on a different topic"}
       ],
@@ -281,8 +304,7 @@ After all rounds complete, the main session synthesizes. **No winner is declared
 ```
 
 - **End here** → End session
-- **Overtime** → 1 additional round on the most contentious divergence point
-- **Switch sides** → Expert A gets B's belief and vice versa, run 2 rounds
+- **Overtime** → 1 additional round on the most contentious divergence point (same mode)
 - **Export to file** → Write full debate transcript to `debate-{topic-slug}-{date}.md` in current directory
 - **New topic** → Restart from Phase 0
 
@@ -290,8 +312,9 @@ After all rounds complete, the main session synthesizes. **No winner is declared
 
 ## Guidelines
 
-- Show agent statements to the user immediately (the process IS the deliverable)
+- Show statements to the user immediately (the process IS the deliverable)
 - Do NOT insert Moderator commentary between statements (don't interrupt the flow)
 - Only show "Round N" header at the start of each round
 - Visually separate Expert A and B statements with horizontal rules
 - Respond in the same language the user used for the topic
+- Lite mode: output all rounds + synthesis in a single response for maximum speed
